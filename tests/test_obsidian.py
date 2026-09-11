@@ -193,3 +193,73 @@ def test_mark_processed_moves_to_processed_dir():
             content = f.read()
         assert "estado: procesada" in content
         assert "hola" in content
+
+
+def _read(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def test_append_to_markdown_new_date_goes_first():
+    """Los ficheros de resumen van en orden inverso: la fecha más reciente arriba."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, "Software.md")
+        old = "- 🖥️ **Software**: Cursor — \"Editor con IA\"\n  [enlace](https://tiktok.com/v/1)\n"
+        new = "- 🖥️ **Software**: Zed — \"Editor rápido\"\n  [enlace](https://tiktok.com/v/2)\n"
+        append_to_markdown(path, old, date_str="2026-03-23")
+        append_to_markdown(path, new, date_str="2026-03-24")
+
+        content = _read(path)
+        assert content.index("## 2026-03-24") < content.index("## 2026-03-23")
+        assert content == (
+            "## 2026-03-24\n\n" + new + "\n"
+            "## 2026-03-23\n\n" + old
+        )
+
+
+def test_append_to_markdown_same_date_new_entry_goes_first():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, "Software.md")
+        first = "- 🖥️ **Software**: Cursor — \"Editor con IA\"\n  [enlace](https://tiktok.com/v/1)\n"
+        second = "- 📺 **Serie**: Severance — \"Thriller\"\n  [enlace](https://tiktok.com/v/2)\n"
+        append_to_markdown(path, first, date_str="2026-03-23")
+        append_to_markdown(path, second, date_str="2026-03-23")
+
+        content = _read(path)
+        assert content.count("## 2026-03-23") == 1
+        assert content.index("Severance") < content.index("Cursor")
+        assert content == "## 2026-03-23\n\n" + second + first
+
+
+def test_append_to_markdown_older_date_inserted_in_descending_position():
+    """Una fecha antigua (p.ej. reproceso de una transcripción vieja) se coloca
+    entre las secciones que le corresponden, no arriba del todo."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, "Software.md")
+        e = lambda n: f"- 🖥️ **Software**: {n} — \"d\"\n  [enlace](https://tiktok.com/v/{n})\n"
+        append_to_markdown(path, e("a"), date_str="2026-03-20")
+        append_to_markdown(path, e("c"), date_str="2026-03-24")
+        append_to_markdown(path, e("b"), date_str="2026-03-22")
+        append_to_markdown(path, e("z"), date_str="2026-03-01")
+
+        content = _read(path)
+        headers = [line for line in content.splitlines() if line.startswith("## ")]
+        assert headers == ["## 2026-03-24", "## 2026-03-22", "## 2026-03-20", "## 2026-03-01"]
+        assert content == (
+            "## 2026-03-24\n\n" + e("c") + "\n"
+            "## 2026-03-22\n\n" + e("b") + "\n"
+            "## 2026-03-20\n\n" + e("a") + "\n"
+            "## 2026-03-01\n\n" + e("z")
+        )
+
+
+def test_save_transcription_error_descarga_goes_to_pending():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = save_transcription(
+            tmpdir, url="https://www.tiktok.com/@_/video/1", text="Descarga fallida",
+            dt=datetime(2026, 9, 11, 10, 0), slug="tiktok", estado="error_descarga", intentos=1,
+        )
+        assert os.path.dirname(path) == os.path.join(tmpdir, PENDING_DIR)
+        content = _read(path)
+        assert "estado: error_descarga" in content
+        assert "intentos: 1" in content

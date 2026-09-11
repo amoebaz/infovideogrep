@@ -8,7 +8,8 @@ PENDING_DIR = "Pendientes"
 PROCESSED_DIR = "Procesadas"
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_PENDING_STATES = ("pendiente", "error_llm")
+_PENDING_STATES = ("pendiente", "error_llm", "error_descarga")
+_DATE_HEADER = re.compile(r"(?m)^## (\d{4}-\d{2}-\d{2})[ \t]*$")
 
 
 def _sanitize_filename(text: str) -> str:
@@ -116,26 +117,35 @@ def route_items(
 
 
 def append_to_markdown(path: str, entry: str, date_str: str) -> None:
+    """Insert ``entry`` in the summary file keeping newest-first order: date
+    sections are sorted descending and, within a section, the newest entry
+    goes on top."""
     header = f"## {date_str}"
+    entry = entry.strip("\n") + "\n"
 
     content = ""
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             content = f.read()
 
-    if header in content:
-        header_pos = content.index(header)
-        next_header = content.find("\n## ", header_pos + len(header))
-        if next_header == -1:
-            content = content.rstrip() + "\n" + entry + "\n"
-        else:
-            content = (
-                content[:next_header].rstrip() + "\n" + entry + "\n" + content[next_header:]
-            )
+    headers = list(_DATE_HEADER.finditer(content))
+    same_day = next((m for m in headers if m.group(1) == date_str), None)
+    if same_day is not None:
+        # Nueva entrada al principio de su sección, pegada a la cabecera.
+        rest = content[same_day.end():].lstrip("\n")
+        content = content[:same_day.end()] + "\n\n" + entry + rest
     else:
-        if content:
-            content = content.rstrip() + "\n\n"
-        content += header + "\n\n" + entry + "\n"
+        section = header + "\n\n" + entry
+        older = next((m for m in headers if m.group(1) < date_str), None)
+        if older is not None:
+            before = content[:older.start()].rstrip("\n")
+            before = before + "\n\n" if before else ""
+            content = before + section + "\n" + content[older.start():]
+        else:
+            before = content.rstrip("\n")
+            content = (before + "\n\n" if before else "") + section
+
+    content = content.rstrip("\n") + "\n"
 
     dirname = os.path.dirname(path)
     if dirname:
