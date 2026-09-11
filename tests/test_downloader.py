@@ -2,8 +2,8 @@
 import os
 import tempfile
 import pytest
-from unittest.mock import patch
-from src.downloader import download_video, DurationExceeded
+from unittest.mock import patch, MagicMock
+from src.downloader import download_video, DurationExceeded, _download_with_ytdlp
 
 
 def test_download_url_calls_ytdlp():
@@ -73,6 +73,43 @@ def test_download_telegram_video_no_duration_metadata_proceeds():
             result = download_video(parsed, tmpdir, bot_token="TOKEN", max_duration_seconds=3600)
             mock_tg.assert_called_once()
             assert result == expected
+
+
+def _run_result(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
+    return MagicMock(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def test_ytdlp_retries_on_transient_failure():
+    """TikTok desafía IPs de datacenter a ratos: dos fallos y luego éxito."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        video = os.path.join(tmpdir, "123.mp4")
+        open(video, "w").close()
+        results = [
+            _run_result(1, stderr="ERROR: Unexpected response from webpage request"),
+            _run_result(1, stderr="ERROR: Unable to extract universal data for rehydration"),
+            _run_result(0, stdout=video + "\n"),
+        ]
+        with (
+            patch("src.downloader.subprocess.run", side_effect=results) as mock_run,
+            patch("src.downloader.time.sleep") as mock_sleep,
+        ):
+            assert _download_with_ytdlp("https://www.tiktok.com/v/1", tmpdir) == video
+            assert mock_run.call_count == 3
+            assert mock_sleep.call_count == 2
+
+
+def test_ytdlp_raises_after_exhausted_retries():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with (
+            patch(
+                "src.downloader.subprocess.run",
+                side_effect=[_run_result(1, stderr="ERROR: bloqueo")] * 3,
+            ) as mock_run,
+            patch("src.downloader.time.sleep"),
+        ):
+            with pytest.raises(RuntimeError, match="yt-dlp failed"):
+                _download_with_ytdlp("https://www.tiktok.com/v/1", tmpdir)
+            assert mock_run.call_count == 3
 
 
 def test_download_url_no_max_duration_skips_probe():
