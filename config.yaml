@@ -17,12 +17,14 @@ llm:
   api_key: "${OPENROUTER_API_KEY}"
   # Los modelos :free de OpenRouter rotan entre 429/503/ok según el proveedor
   # upstream, así que probamos varios en orden hasta que uno responda.
-  # OJO: no todos los modelos tienen variante :free (p.ej. minimax solo es de
-  # pago → :free da 404). Verifica con la API antes de añadir uno nuevo.
+  # OJO: las variantes :free desaparecen sin aviso (404 "unavailable for
+  # free"). Lista actual: https://openrouter.ai/api/v1/models (ids ":free").
+  # Verificados el 2026-09-11.
   models:
-    - "z-ai/glm-4.5-air:free"
-    - "qwen/qwen3-next-80b-a3b-instruct:free"
-    - "meta-llama/llama-3.3-70b-instruct:free"
+    - "nvidia/nemotron-3-super-120b-a12b:free"
+    - "nex-agi/nex-n2.5-pro:free"
+    - "google/gemma-4-31b-it:free"
+    - "nvidia/nemotron-3.5-lightning:free"
 
 llm_fallback:
   base_url: "http://localhost:11434/v1"

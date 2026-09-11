@@ -1,6 +1,8 @@
 import argparse
+import glob
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +21,7 @@ from src.obsidian import (
     update_estado,
     mark_processed,
     route_items,
+    PENDING_DIR,
 )
 
 logging.basicConfig(
@@ -123,7 +126,12 @@ def process_message(
     max_duration_seconds: int | None = None,
     whisper_device: str = "cpu",
     whisper_compute_type: str = "int8",
-) -> None:
+    intentos: int = 0,
+) -> str:
+    """Run the full pipeline for one message and return the final ``estado``
+    of its note (procesada, error_llm, error_descarga, duracion_excedida,
+    transcripcion_vacia). ``intentos`` is the number of previous failed
+    download attempts (used by --retry-failed)."""
     now = datetime.now()
     today = now.date().isoformat()
     url = parsed.get("url", "video reenviado sin enlace")
@@ -150,7 +158,25 @@ def process_message(
             ),
         )
         logger.warning(f"Skipped video ({e.duration}s > {e.max_duration}s)")
-        return
+        return "duracion_excedida"
+    except Exception as e:
+        # No perder nunca el vídeo: TikTok bloquea la IP del servidor a rachas
+        # y el offset de Telegram avanza igualmente. Dejamos la URL en
+        # Pendientes/ para reprocesarla más tarde con --retry-failed.
+        error = str(e).strip()
+        error_line = next(
+            (line for line in reversed(error.splitlines()) if "ERROR" in line), error
+        )
+        save_transcription(
+            vault_dir, url=url, dt=now, slug=slug, estado="error_descarga",
+            intentos=intentos + 1,
+            text=(
+                f"Descarga fallida: {error_line[:500]}\n\n"
+                f"[enlace al video]({url})"
+            ),
+        )
+        logger.error(f"Download failed, URL saved in Pendientes: {error_line[:200]}")
+        return "error_descarga"
     logger.info(f"Downloaded: {video_path}")
 
     text = transcribe(
@@ -170,7 +196,7 @@ def process_message(
             text=f"Whisper no produjo texto.\n\n[enlace al video]({url})",
         )
         logger.warning("Empty transcription, archived with state")
-        return
+        return "transcripcion_vacia"
 
     pending_path = save_transcription(vault_dir, url=url, dt=now, slug=slug, text=text)
     logger.info(f"Transcription saved: {pending_path}")
@@ -180,13 +206,14 @@ def process_message(
     if items is None:
         update_estado(pending_path, "error_llm", intentos=1)
         logger.error("LLM extraction failed, transcription left pending")
-        return
+        return "error_llm"
 
     for filename, file_items in route_items(items, summary_files, default_file).items():
         entry = format_entry(file_items, url, date_str=today, category_icons=category_icons)
         append_to_markdown(os.path.join(vault_dir, filename), entry, date_str=today)
     mark_processed(pending_path, vault_dir)
     logger.info(f"Added {len(items)} items across summary files")
+    return "procesada"
 
 
 def _process_kwargs(config: dict) -> dict:
@@ -253,12 +280,89 @@ def process_urls(config: dict, urls_file: str) -> int:
     with tempfile.TemporaryDirectory() as tmp_dir:
         for url in urls:
             try:
-                process_message(parsed={"type": "url", "url": url}, tmp_dir=tmp_dir, **kwargs)
-                processed += 1
+                status = process_message(
+                    parsed={"type": "url", "url": url}, tmp_dir=tmp_dir, **kwargs
+                )
+                if status != "error_descarga":
+                    processed += 1
             except Exception as e:
                 logger.error(f"Failed to process {url}: {e}")
 
     return processed
+
+
+_FRONTMATTER_FIELD = re.compile(r"(?m)^(url|estado|intentos): (.*)$")
+
+
+def _read_frontmatter(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        head = f.read(4096)
+    end = head.find("\n---", 3)
+    return dict(_FRONTMATTER_FIELD.findall(head[: end if end != -1 else len(head)]))
+
+
+def retry_failed_downloads(config: dict) -> int:
+    """Re-run the pipeline for every ``error_descarga`` note in Pendientes/
+    (videos whose download failed, typically TikTok blocking the server IP).
+    Meant to be run from a network TikTok does not block. Returns the count
+    of videos that made it past the download step."""
+    kwargs = _process_kwargs(config)
+    pending_dir = os.path.join(config["markdown"]["vault_inbox_dir"], PENDING_DIR)
+    notes = []
+    for path in sorted(glob.glob(os.path.join(pending_dir, "*.md"))):
+        fm = _read_frontmatter(path)
+        if fm.get("estado") == "error_descarga" and fm.get("url", "").startswith("http"):
+            notes.append((path, fm["url"], int(fm.get("intentos") or 0)))
+
+    if not notes:
+        logger.info("No failed downloads to retry")
+        return 0
+
+    logger.info(f"Retrying {len(notes)} failed downloads")
+    recovered = 0
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        for path, url, intentos in notes:
+            # La nota vieja se sustituye por la que genere este intento (nueva
+            # transcripción o nueva nota de fallo con intentos+1).
+            os.remove(path)
+            try:
+                status = process_message(
+                    parsed={"type": "url", "url": url}, tmp_dir=tmp_dir,
+                    intentos=intentos, **kwargs,
+                )
+            except Exception as e:
+                logger.error(f"Failed to reprocess {url}: {e}")
+                save_transcription(
+                    config["markdown"]["vault_inbox_dir"], url=url, dt=datetime.now(),
+                    slug=_source_slug({"url": url}), estado="error_descarga",
+                    intentos=intentos + 1,
+                    text=f"Reproceso fallido: {str(e)[:500]}\n\n[enlace al video]({url})",
+                )
+                continue
+            if status != "error_descarga":
+                recovered += 1
+    return recovered
+
+
+def run_watch(config: dict, interval: int) -> None:
+    logger.info(f"Watch mode: polling every {interval}s (Ctrl+C to stop)")
+    try:
+        while True:
+            try:
+                count = poll_once(config)
+            except Exception as e:
+                # Cortes de red/DNS del servidor: no tumbar el proceso, reintentar.
+                logger.error(f"Poll failed: {e}")
+                count = None
+            if count is None:
+                logger.info(f"Retrying in {interval}s...")
+            elif count == 0:
+                logger.info(f"No new messages, waiting {interval}s...")
+            else:
+                logger.info(f"Processed {count} messages, waiting {interval}s...")
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        logger.info("Watch mode stopped")
 
 
 def main():
@@ -279,6 +383,11 @@ def main():
         metavar="FILE",
         help="Process video URLs from a file (one per line) instead of polling Telegram",
     )
+    parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Reprocess the error_descarga notes in Pendientes/ (videos whose download failed)",
+    )
     args = parser.parse_args()
 
     config_path = os.environ.get("INFOVIDEOGREP_CONFIG", "config.yaml")
@@ -289,19 +398,13 @@ def main():
         logger.info(f"Done, processed {count} URLs")
         return
 
+    if args.retry_failed:
+        count = retry_failed_downloads(config)
+        logger.info(f"Done, recovered {count} videos")
+        return
+
     if args.watch is not None:
-        interval = args.watch
-        logger.info(f"Watch mode: polling every {interval}s (Ctrl+C to stop)")
-        try:
-            while True:
-                count = poll_once(config)
-                if count == 0:
-                    logger.info(f"No new messages, waiting {interval}s...")
-                else:
-                    logger.info(f"Processed {count} messages, waiting {interval}s...")
-                time.sleep(interval)
-        except KeyboardInterrupt:
-            logger.info("Watch mode stopped")
+        run_watch(config, args.watch)
     else:
         count = poll_once(config)
         if count == 0:

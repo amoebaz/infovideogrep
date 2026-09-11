@@ -24,9 +24,19 @@ if [[ -z "$VAULT_DIR" || ! -d "$VAULT_DIR" ]]; then
     exit 1
 fi
 
-# Si no hay pendientes, no gastamos una invocación de Claude.
-if ! ls "$VAULT_DIR/Pendientes/"*.md >/dev/null 2>&1; then
+# Si no hay pendientes, no gastamos una invocación de Claude. Las notas
+# error_descarga (descarga fallida, sin transcripción) no cuentan: las
+# reprocesa el bot con --retry-failed.
+if ! grep -lE '^estado: (pendiente|error_llm)$' "$VAULT_DIR/Pendientes/"*.md >/dev/null 2>&1; then
     echo "=== $(date -Is) sin pendientes ===" >> "$LOG"
+    exit 0
+fi
+
+# Lock compartido con procesa_pendientes.sh: dos ejecuciones a la vez duplican
+# entradas en los ficheros de resumen.
+exec 9>"$REPO/data/process-pending.lock"
+if ! flock -n 9; then
+    echo "=== $(date -Is) omitido: otra ejecución en curso ===" >> "$LOG"
     exit 0
 fi
 

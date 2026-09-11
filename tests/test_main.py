@@ -36,7 +36,7 @@ def _only_file(directory):
 
 
 def _run(parsed, markdown_config, tmpdir, **kwargs):
-    process_message(
+    return process_message(
         parsed=parsed,
         bot_token="TOKEN",
         whisper_model="medium",
@@ -339,3 +339,147 @@ def test_process_urls_continues_after_failure():
         assert count == 1
         with open(os.path.join(md["vault_inbox_dir"], "Software.md"), encoding="utf-8") as f:
             assert "https://youtu.be/bueno" in f.read()
+
+
+def test_download_failure_saves_pending_note_with_url():
+    """Si yt-dlp falla (TikTok bloqueando la IP, etc.) el vídeo no se pierde:
+    queda una nota en Pendientes/ con estado error_descarga y la URL."""
+    parsed = {"type": "url", "url": "https://www.tiktok.com/@_/video/7677196178500373782"}
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", side_effect=RuntimeError("yt-dlp failed: Unexpected response")),
+            patch("src.main.transcribe") as mock_tr,
+        ):
+            status = _run(parsed, md, tmpdir)
+            mock_tr.assert_not_called()
+
+        assert status == "error_descarga"
+        name, content = _only_file(os.path.join(md["vault_inbox_dir"], PENDING_DIR))
+        assert "tiktok" in name
+        assert "estado: error_descarga" in content
+        assert "intentos: 1" in content
+        assert f"url: {parsed['url']}" in content
+        assert "Unexpected response" in content
+        assert not os.path.exists(os.path.join(md["vault_inbox_dir"], PROCESSED_DIR))
+
+
+def test_process_message_returns_status():
+    items = [{"category": "Software", "name": "Cursor", "description": "Editor con IA"}]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="Hablamos de Cursor"),
+            patch("src.main.extract_data", return_value=items),
+        ):
+            assert _run({"type": "url", "url": "https://youtu.be/ok"}, md, tmpdir) == "procesada"
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="texto"),
+            patch("src.main.extract_data", side_effect=Exception("LLM down")),
+        ):
+            assert _run({"type": "url", "url": "https://youtu.be/llm"}, md, tmpdir) == "error_llm"
+
+
+def _config(tmpdir, md):
+    return {
+        "telegram": {"bot_token": "TOKEN", "offset_file": os.path.join(tmpdir, "offset.txt")},
+        "whisper": {"model": "medium"},
+        "llm": LLM_CONFIG,
+        "markdown": md,
+        "categories": CATEGORIES,
+    }
+
+
+def _write_failed_note(vault, name, url, intentos=1):
+    pending = os.path.join(vault, PENDING_DIR)
+    os.makedirs(pending, exist_ok=True)
+    path = os.path.join(pending, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(
+            "---\n"
+            "fecha: 2026-09-10T15:40:17\n"
+            f"url: {url}\n"
+            "estado: error_descarga\n"
+            f"intentos: {intentos}\n"
+            "---\n\n# Transcripción\n\nDescarga fallida: yt-dlp failed\n"
+        )
+    return path
+
+
+def test_retry_failed_downloads_success_replaces_note():
+    from src.main import retry_failed_downloads
+
+    items = [{"category": "Software", "name": "Cursor", "description": "Editor con IA"}]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        vault = md["vault_inbox_dir"]
+        url = "https://www.tiktok.com/@_/video/111"
+        old = _write_failed_note(vault, "2026-09-10 15-40 - tiktok.md", url)
+        # Una nota error_llm normal no debe tocarse.
+        llm_note = os.path.join(vault, PENDING_DIR, "2026-09-10 16-00 - instagram.md")
+        with open(llm_note, "w", encoding="utf-8") as f:
+            f.write("---\nfecha: x\nurl: https://instagram.com/reel/x\nestado: error_llm\nintentos: 1\n---\n\ntexto\n")
+
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4") as mock_dl,
+            patch("src.main.transcribe", return_value="Hablamos de Cursor"),
+            patch("src.main.extract_data", return_value=items),
+        ):
+            count = retry_failed_downloads(_config(tmpdir, md))
+
+        assert count == 1
+        assert mock_dl.call_args.args[0] == {"type": "url", "url": url}
+        assert not os.path.exists(old)
+        assert os.path.exists(llm_note)
+        assert os.listdir(os.path.join(vault, PENDING_DIR)) == [os.path.basename(llm_note)]
+        _, processed = _only_file(os.path.join(vault, PROCESSED_DIR))
+        assert "estado: procesada" in processed
+        with open(os.path.join(vault, "Software.md"), encoding="utf-8") as f:
+            assert url in f.read()
+
+
+def test_retry_failed_downloads_failure_increments_intentos():
+    from src.main import retry_failed_downloads
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        vault = md["vault_inbox_dir"]
+        url = "https://www.tiktok.com/@_/video/222"
+        _write_failed_note(vault, "2026-09-10 15-40 - tiktok.md", url, intentos=2)
+
+        with patch("src.main.download_video", side_effect=RuntimeError("yt-dlp failed: bloqueo")):
+            count = retry_failed_downloads(_config(tmpdir, md))
+
+        assert count == 0
+        # Sigue habiendo UNA sola nota de fallo, con el contador incrementado.
+        _, content = _only_file(os.path.join(vault, PENDING_DIR))
+        assert "estado: error_descarga" in content
+        assert "intentos: 3" in content
+        assert f"url: {url}" in content
+
+
+def test_retry_failed_downloads_nothing_to_do():
+    from src.main import retry_failed_downloads
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with patch("src.main.download_video") as mock_dl:
+            assert retry_failed_downloads(_config(tmpdir, md)) == 0
+            mock_dl.assert_not_called()
+
+
+def test_run_watch_survives_poll_errors():
+    """Un fallo de red/DNS en getUpdates no debe tumbar el proceso."""
+    from src.main import run_watch
+
+    with (
+        patch("src.main.poll_once", side_effect=[Exception("Name or service not known"), 1, KeyboardInterrupt()]) as mock_poll,
+        patch("src.main.time.sleep") as mock_sleep,
+    ):
+        run_watch({}, interval=60)
+
+    assert mock_poll.call_count == 3
+    assert mock_sleep.call_count == 2

@@ -28,15 +28,18 @@ Telegram bot ──► parser ──► descarga (yt-dlp / Telegram API) ──�
                                                  6 h la reprocesa)
 ```
 
+Si la descarga falla (p.ej. TikTok bloqueando la IP del servidor), la URL no se pierde: queda una nota en `Pendientes/` con `estado: error_descarga` que se reprocesa después con `--retry-failed` desde una red que no esté bloqueada.
+
 1. **Captura**: el bot polea `getUpdates` de Telegram. Se queda con mensajes que contienen un vídeo reenviado o un enlace soportado.
 2. **Descarga**:
    - Reenvíos directos → API de Telegram.
-   - Enlaces → `yt-dlp`.
+   - Enlaces → `yt-dlp` (con reintentos: TikTok desafía a las IPs de datacenter de forma intermitente).
    - Antes de descargar URLs comprueba la duración con `yt-dlp --skip-download` y descarta lo que excede `processing.max_duration_seconds`.
+   - Si la descarga falla definitivamente, guarda una nota `estado: error_descarga` en `Pendientes/` con la URL y el error, para recuperarla con `--retry-failed`.
 3. **Transcripción**: faster-whisper con el modelo configurado (por defecto `medium` en GPU CUDA). El resultado se guarda SIEMPRE como fichero markdown con frontmatter (`fecha`, `url`, `estado`, `intentos`) en `Pendientes/` dentro del vault, antes de llamar al LLM — así nunca se pierde una transcripción aunque falle la extracción.
 4. **Extracción**: prompt al LLM con la lista de categorías permitidas. Se prueban en orden los modelos de `llm.models` (los `:free` de OpenRouter rotan entre 429/503/ok), con un reintento por modelo. Si todos fallan, cae a Ollama local (que se autoarranca y descarga el modelo si hace falta). La respuesta se parsea tolerando JSON envuelto en bloques markdown.
 5. **Volcado**:
-   - Si la extracción tiene éxito, cada item se añade bajo la cabecera `## YYYY-MM-DD` del fichero de resumen que le corresponda según `markdown.summary_files`, y la transcripción se mueve a `Procesadas/` con `estado: procesada`.
+   - Si la extracción tiene éxito, cada item se añade bajo la cabecera `## YYYY-MM-DD` del fichero de resumen que le corresponda según `markdown.summary_files`, y la transcripción se mueve a `Procesadas/` con `estado: procesada`. Los ficheros de resumen van en orden inverso: la fecha más reciente arriba y, dentro de cada día, la entrada más nueva la primera.
    - Si el LLM falla en todos los intentos, la transcripción se queda en `Pendientes/` con `estado: error_llm`. Una tarea programada de Claude (cada 6 h, ver [`docs/cowork-task.md`](docs/cowork-task.md)) la reprocesa más tarde.
 
 ## Plataformas soportadas
@@ -105,12 +108,13 @@ llm:
   api_key: "${OPENROUTER_API_KEY}"
   # Los modelos :free de OpenRouter rotan entre 429/503/ok según el proveedor
   # upstream, así que probamos varios en orden hasta que uno responda.
-  # OJO: no todos los modelos tienen variante :free (p.ej. minimax solo es de
-  # pago → :free da 404). Verifica con la API antes de añadir uno nuevo.
+  # OJO: las variantes :free desaparecen sin aviso (404 "unavailable for
+  # free"). Lista actual: https://openrouter.ai/api/v1/models (ids ":free").
   models:
-    - "z-ai/glm-4.5-air:free"
-    - "qwen/qwen3-next-80b-a3b-instruct:free"
-    - "meta-llama/llama-3.3-70b-instruct:free"
+    - "nvidia/nemotron-3-super-120b-a12b:free"
+    - "nex-agi/nex-n2.5-pro:free"
+    - "google/gemma-4-31b-it:free"
+    - "nvidia/nemotron-3.5-lightning:free"
 
 llm_fallback:                 # opcional
   base_url: "http://localhost:11434/v1"
@@ -159,6 +163,7 @@ Dentro de `VIDEOINBOX_DIR` el bot mantiene:
 ```
 VideoInbox/
 ├── Pendientes/              transcripciones sin resumir (estado: pendiente | error_llm)
+│                            y descargas fallidas (estado: error_descarga)
 ├── Procesadas/              transcripciones ya resumidas o descartadas
 ├── Series y Películas.md    resúmenes de Serie / Película
 ├── Software.md              resúmenes de Software
@@ -183,6 +188,7 @@ Estados posibles:
 |------------------------|-------------------------------------------------------------------------|---------------|
 | `pendiente`            | transcrita, esperando a que el LLM la procese                           | `Pendientes/` |
 | `error_llm`            | el LLM falló en todos los intentos; queda para reprocesar               | `Pendientes/` |
+| `error_descarga`       | la descarga falló (yt-dlp/Telegram); la URL queda para `--retry-failed` | `Pendientes/` |
 | `procesada`            | items ya extraídos y volcados en su fichero de resumen                  | `Procesadas/` |
 | `duracion_excedida`    | vídeo descartado por exceder `processing.max_duration_seconds`          | `Procesadas/` |
 | `transcripcion_vacia`  | Whisper no produjo texto                                                 | `Procesadas/` |
@@ -196,7 +202,10 @@ Las transcripciones que quedan en `Pendientes/` con `estado: error_llm` las reco
 ./run.sh --watch        # bucle continuo, polea cada 60 s
 ./run.sh --watch 30     # bucle continuo, polea cada 30 s
 ./run.sh --urls urls.txt  # procesa una lista de URLs (una por línea, admite # comentarios)
+./run.sh --retry-failed   # reprocesa las notas error_descarga de Pendientes/ (descargas fallidas)
 ```
+
+`--retry-failed` está pensado para ejecutarse desde una red distinta a la del bot (p.ej. en casa) cuando TikTok bloquea la IP del servidor: cada nota recuperada se sustituye por su transcripción normal; si vuelve a fallar, la nota se conserva con `intentos` incrementado.
 
 `--watch` es Ctrl+C para detener.
 
