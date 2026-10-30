@@ -5,7 +5,10 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-CLAUDE_BIN="/home/lolo/.npm-global/bin/claude"
+# Instalador nativo de Claude Code (~/.local/bin/claude es un symlink que se
+# actualiza solo). Fallback al PATH por si cambia la instalación otra vez.
+CLAUDE_BIN="$HOME/.local/bin/claude"
+[[ -x "$CLAUDE_BIN" ]] || CLAUDE_BIN="$(command -v claude || true)"
 LOG="$REPO/data/cowork.log"
 LOCK="$REPO/data/process-pending.lock"
 
