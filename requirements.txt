@@ -1,5 +1,7 @@
 faster-whisper>=1.0.0
-yt-dlp>=2024.0.0
+# curl-cffi: sin impersonation de navegador, el WAF de TikTok devuelve una página
+# de desafío a las IPs de datacenter ("Unexpected response from webpage request").
+yt-dlp[default,curl-cffi]>=2024.0.0
 openai>=1.0.0
 pyyaml>=6.0
 httpx>=0.27.0
