@@ -37,7 +37,7 @@ Si la descarga falla (p.ej. TikTok bloqueando la IP del servidor), la URL no se 
    - Antes de descargar URLs comprueba la duración con `yt-dlp --skip-download` y descarta lo que excede `processing.max_duration_seconds`.
    - Si la descarga falla definitivamente, guarda una nota `estado: error_descarga` en `Pendientes/` con la URL y el error, para recuperarla con `--retry-failed`.
 3. **Transcripción**: faster-whisper con el modelo configurado (por defecto `medium` en GPU CUDA). El resultado se guarda SIEMPRE como fichero markdown con frontmatter (`fecha`, `url`, `estado`, `intentos`) en `Pendientes/` dentro del vault, antes de llamar al LLM — así nunca se pierde una transcripción aunque falle la extracción.
-4. **Extracción**: prompt al LLM con la lista de categorías permitidas. Se prueban en orden los proveedores de `llm.providers` (Groq, NVIDIA NIM y OpenRouter, todos con capa gratuita) y, dentro de cada uno, sus modelos, con un reintento por modelo y un límite de `llm.timeout` segundos por llamada. Un proveedor sin clave se salta. Si todos fallan, cae a Ollama local (que se autoarranca y descarga el modelo si hace falta). La respuesta se parsea tolerando JSON envuelto en bloques markdown.
+4. **Extracción**: prompt al LLM con la lista de categorías permitidas. Se prueban en orden los proveedores de `llm.providers` (NVIDIA NIM, Groq y OpenRouter, todos con capa gratuita) y, dentro de cada uno, sus modelos, con un reintento por modelo y un límite de `llm.timeout` segundos por llamada. Un proveedor sin clave se salta. Si todos fallan, cae a Ollama local (que se autoarranca y descarga el modelo si hace falta). La respuesta se parsea tolerando JSON envuelto en bloques markdown.
 5. **Volcado**:
    - Si la extracción tiene éxito, cada item se añade bajo la cabecera `## YYYY-MM-DD` del fichero de resumen que le corresponda según `markdown.summary_files`, y la transcripción se mueve a `Procesadas/` con `estado: procesada`. Los ficheros de resumen van en orden inverso: la fecha más reciente arriba y, dentro de cada día, la entrada más nueva la primera.
    - Si el LLM falla en todos los intentos, la transcripción se queda en `Pendientes/` con `estado: error_llm`. Una tarea programada de Claude (cada 6 h, ver [`docs/cowork-task.md`](docs/cowork-task.md)) la reprocesa más tarde.
@@ -109,14 +109,14 @@ processing:
 llm:
   timeout: 90                 # segundos por llamada
   providers:                  # en orden; sin api_key, el proveedor se salta
-    - name: groq
-      base_url: "https://api.groq.com/openai/v1"
-      api_key: "${GROQ_API_KEY:-}"      # ${VAR:-} = opcional
-      models: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]
     - name: nvidia
       base_url: "https://integrate.api.nvidia.com/v1"
-      api_key: "${NVIDIA_API_KEY:-}"
+      api_key: "${NVIDIA_API_KEY:-}"      # ${VAR:-} = opcional
       models: ["nvidia/nemotron-3.5-super-vl-120b-a12b"]
+    - name: groq
+      base_url: "https://api.groq.com/openai/v1"
+      api_key: "${GROQ_API_KEY:-}"
+      models: ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
     - name: openrouter
       base_url: "https://openrouter.ai/api/v1"
       api_key: "${OPENROUTER_API_KEY}"

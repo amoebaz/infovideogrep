@@ -19,22 +19,26 @@ llm:
   # modelo). Un proveedor con la clave vacía se salta: las claves opcionales
   # usan ${VAR:-} para que falten sin romper el arranque.
   providers:
-    # Capa gratuita ~1.000 peticiones/día por modelo. Lista de modelos (pide
-    # la clave): https://api.groq.com/openai/v1/models
-    - name: groq
-      base_url: "https://api.groq.com/openai/v1"
-      api_key: "${GROQ_API_KEY:-}"
-      models:
-        - "openai/gpt-oss-120b"
-        - "llama-3.3-70b-versatile"
     # NVIDIA NIM (build.nvidia.com), gratis con límite por minuto. Lista
     # pública: https://integrate.api.nvidia.com/v1/models
+    # Primero porque super-vl es el que menos items sobrantes saca (probado
+    # con transcripciones reales el 2026-11-27; kimi-k3.1-pro se cuelga).
     - name: nvidia
       base_url: "https://integrate.api.nvidia.com/v1"
       api_key: "${NVIDIA_API_KEY:-}"
       models:
         - "nvidia/nemotron-3.5-super-vl-120b-a12b"
         - "nvidia/nemotron-3.5-lightning-30b-a3b"
+    # Capa gratuita ~1.000 peticiones/día por modelo, responde en ~1 s. Lista
+    # de modelos (pide la clave): https://api.groq.com/openai/v1/models
+    # Verificados el 2026-11-27.
+    - name: groq
+      base_url: "https://api.groq.com/openai/v1"
+      api_key: "${GROQ_API_KEY:-}"
+      models:
+        - "openai/gpt-oss-120b"
+        - "qwen/qwen3.8-27b"
+        - "openai/gpt-oss-20b"
     # Los :free de OpenRouter rotan entre 429/503/ok y desaparecen sin aviso
     # (404 "unavailable for free"). Lista: https://openrouter.ai/api/v1/models
     # (ids ":free"). Verificados el 2026-11-27.
