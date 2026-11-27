@@ -7,7 +7,8 @@ import yaml
 
 
 REQUIRED_SECTIONS = ["telegram", "whisper", "llm", "markdown"]
-_VAR_PATTERN = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
+# ${VAR} es obligatoria; ${VAR:-defecto} toma "defecto" si VAR no existe.
+_VAR_PATTERN = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}")
 
 
 def _load_dotenv(path: str = ".env") -> None:
@@ -25,10 +26,12 @@ def _load_dotenv(path: str = ".env") -> None:
 def _expand(value):
     if isinstance(value, str):
         def replace(match: re.Match) -> str:
-            var_name = match.group(1)
-            if var_name not in os.environ:
-                raise KeyError(f"Environment variable {var_name} is not set")
-            return os.environ[var_name]
+            var_name, default = match.group(1), match.group(2)
+            if var_name in os.environ:
+                return os.environ[var_name]
+            if default is not None:
+                return default
+            raise KeyError(f"Environment variable {var_name} is not set")
         return _VAR_PATTERN.sub(replace, value)
     if isinstance(value, dict):
         return {k: _expand(v) for k, v in value.items()}

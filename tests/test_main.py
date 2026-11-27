@@ -483,3 +483,40 @@ def test_run_watch_survives_poll_errors():
 
     assert mock_poll.call_count == 3
     assert mock_sleep.call_count == 2
+
+
+def test_llm_providers_chain_in_order_skipping_providers_without_key():
+    parsed = {"type": "url", "url": "https://www.tiktok.com/@user/video/777"}
+    llm_config = {
+        "timeout": 45,
+        "providers": [
+            {"name": "groq", "base_url": "https://groq/v1", "api_key": "g", "models": ["g1"]},
+            {"name": "nvidia", "base_url": "https://nim/v1", "api_key": "", "models": ["n1"]},
+            {"name": "openrouter", "base_url": "https://or/v1", "api_key": "o", "models": ["o1", "o2"]},
+        ],
+    }
+    items = [{"category": "Software", "name": "Helix", "description": "Editor modal"}]
+    calls = []
+
+    def mock_extract(text, config, category_names):
+        calls.append((config["base_url"], config["api_key"], config["model"], config.get("timeout")))
+        if config["model"] == "o2":
+            return items
+        raise Exception("429")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="Hablamos de Helix"),
+            patch("src.main.extract_data", side_effect=mock_extract),
+        ):
+            _run(parsed, md, tmpdir, llm_config=llm_config)
+
+        with open(os.path.join(md["vault_inbox_dir"], "Software.md")) as f:
+            assert "Helix" in f.read()
+
+    # Dos intentos por modelo; nvidia se salta por no tener clave.
+    assert [c[2] for c in calls] == ["g1", "g1", "o1", "o1", "o2"]
+    assert calls[0] == ("https://groq/v1", "g", "g1", 45)
+    assert calls[-1] == ("https://or/v1", "o", "o2", 45)

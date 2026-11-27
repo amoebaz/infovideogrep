@@ -47,3 +47,25 @@ telegram:
         with pytest.raises(KeyError):
             load_config(f.name)
     os.unlink(f.name)
+
+
+def test_load_config_env_var_with_empty_default(monkeypatch):
+    monkeypatch.delenv("INFOVIDEOGREP_NO_EXISTE", raising=False)
+    monkeypatch.setenv("INFOVIDEOGREP_SI_EXISTE", "valor")
+    config_content = """
+telegram: {}
+whisper: {}
+llm:
+  a: "${INFOVIDEOGREP_NO_EXISTE:-}"
+  b: "${INFOVIDEOGREP_SI_EXISTE:-}"
+markdown: {}
+"""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        f.write(config_content)
+    try:
+        config = load_config(f.name)
+    finally:
+        os.unlink(f.name)
+
+    assert config["llm"]["a"] == ""
+    assert config["llm"]["b"] == "valor"

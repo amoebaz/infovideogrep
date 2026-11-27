@@ -1,7 +1,7 @@
 import json
 import pytest
 from unittest.mock import patch, MagicMock
-from src.extractor import extract_data, build_system_prompt, _parse_items
+from src.extractor import extract_data, build_system_prompt, _parse_items, _get_client
 
 
 def test_parse_plain_json():
@@ -123,3 +123,9 @@ def test_extract_data_empty_transcription():
             category_names=CATEGORY_NAMES,
         )
     assert result == []
+
+
+def test_get_client_applies_timeout_and_no_sdk_retries():
+    client = _get_client({"base_url": "http://x/v1", "api_key": "k", "model": "m", "timeout": 45})
+    assert client.timeout == 45
+    assert client.max_retries == 0

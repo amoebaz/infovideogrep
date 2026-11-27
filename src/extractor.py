@@ -82,6 +82,10 @@ def _get_client(llm_config: dict) -> OpenAI:
     return OpenAI(
         base_url=llm_config["base_url"],
         api_key=llm_config.get("api_key") or "not-needed",
+        # Sin límite, un modelo colgado retenía cada vídeo ~5 min por intento.
+        # Los reintentos ya los hace _extract_with_fallback, modelo a modelo.
+        timeout=llm_config.get("timeout", 90),
+        max_retries=0,
     )
 
 

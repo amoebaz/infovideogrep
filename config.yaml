@@ -13,20 +13,41 @@ processing:
   max_duration_seconds: 1800
 
 llm:
-  base_url: "https://openrouter.ai/api/v1"
-  api_key: "${OPENROUTER_API_KEY}"
-  # Los modelos :free de OpenRouter rotan entre 429/503/ok según el proveedor
-  # upstream, así que probamos varios en orden hasta que uno responda.
-  # OJO: las variantes :free desaparecen sin aviso (404 "unavailable for
-  # free"). Lista actual: https://openrouter.ai/api/v1/models (ids ":free").
-  # Verificados el 2026-11-27.
-  models:
-    - "nvidia/nemotron-3.5-super-vl:free"
-    - "nvidia/nemotron-3.5-lightning:free"
-    - "baidu/ernie-5.5-flash-preview:free"
-    - "google/gemma-4-31b-it:free"
-    # Desde la VPS se cuelga ~300 s y devuelve respuesta vacía: el último.
-    - "nvidia/nemotron-3-ultra-550b-a55b:free"
+  # Segundos por llamada; un modelo colgado no debe retener el vídeo.
+  timeout: 90
+  # Se prueban en orden los modelos de cada proveedor (dos intentos por
+  # modelo). Un proveedor con la clave vacía se salta: las claves opcionales
+  # usan ${VAR:-} para que falten sin romper el arranque.
+  providers:
+    # Capa gratuita ~1.000 peticiones/día por modelo. Lista de modelos (pide
+    # la clave): https://api.groq.com/openai/v1/models
+    - name: groq
+      base_url: "https://api.groq.com/openai/v1"
+      api_key: "${GROQ_API_KEY:-}"
+      models:
+        - "openai/gpt-oss-120b"
+        - "llama-3.3-70b-versatile"
+    # NVIDIA NIM (build.nvidia.com), gratis con límite por minuto. Lista
+    # pública: https://integrate.api.nvidia.com/v1/models
+    - name: nvidia
+      base_url: "https://integrate.api.nvidia.com/v1"
+      api_key: "${NVIDIA_API_KEY:-}"
+      models:
+        - "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        - "nvidia/nemotron-3.5-lightning-30b-a3b"
+    # Los :free de OpenRouter rotan entre 429/503/ok y desaparecen sin aviso
+    # (404 "unavailable for free"). Lista: https://openrouter.ai/api/v1/models
+    # (ids ":free"). Verificados el 2026-11-27.
+    - name: openrouter
+      base_url: "https://openrouter.ai/api/v1"
+      api_key: "${OPENROUTER_API_KEY}"
+      models:
+        - "nvidia/nemotron-3.5-super-vl:free"
+        - "nvidia/nemotron-3.5-lightning:free"
+        - "baidu/ernie-5.5-flash-preview:free"
+        - "google/gemma-4-31b-it:free"
+        # Desde la VPS se cuelga ~300 s y devuelve respuesta vacía: el último.
+        - "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 llm_fallback:
   base_url: "http://localhost:11434/v1"

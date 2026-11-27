@@ -72,6 +72,34 @@ def _ensure_ollama_running(model: str) -> None:
         )
 
 
+def _primary_model_configs(llm_config: dict) -> list[dict]:
+    """Expand the ``llm`` section into one client config per model, in order.
+
+    With ``providers`` (each with its own base_url, api_key and models) a
+    provider without api_key is skipped, so a key can be added later without
+    touching config.yaml. Without it, the old single-provider form
+    (base_url + api_key + models/model) still works."""
+    timeout = {"timeout": llm_config["timeout"]} if "timeout" in llm_config else {}
+    if "providers" in llm_config:
+        configs = []
+        for provider in llm_config["providers"]:
+            if not provider.get("api_key"):
+                continue
+            for model in provider.get("models", []):
+                configs.append({
+                    "provider": provider.get("name", ""),
+                    "base_url": provider["base_url"],
+                    "api_key": provider["api_key"],
+                    "model": model,
+                    **timeout,
+                })
+        return configs
+    models = llm_config.get("models") or (
+        [llm_config["model"]] if llm_config.get("model") else []
+    )
+    return [{**llm_config, "model": model} for model in models]
+
+
 def _extract_with_fallback(
     text: str,
     llm_config: dict,
@@ -80,11 +108,8 @@ def _extract_with_fallback(
 ) -> list[dict] | None:
     """Try each primary model in order (free tiers rotate between 429/503/ok),
     with a retry per model, then fall back to the secondary LLM if configured."""
-    models = llm_config.get("models") or (
-        [llm_config["model"]] if llm_config.get("model") else []
-    )
-    for model in models:
-        model_config = {**llm_config, "model": model}
+    for model_config in _primary_model_configs(llm_config):
+        model = f"{model_config.get('provider', '')}:{model_config['model']}".lstrip(":")
         for attempt in range(2):
             try:
                 return extract_data(text, model_config, category_names)
