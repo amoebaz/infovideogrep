@@ -129,3 +129,12 @@ def test_get_client_applies_timeout_and_no_sdk_retries():
     client = _get_client({"base_url": "http://x/v1", "api_key": "k", "model": "m", "timeout": 45})
     assert client.timeout == 45
     assert client.max_retries == 0
+
+
+def test_system_prompt_asks_for_every_mention_as_separate_item():
+    # Requisito del usuario: si el vídeo analiza cinco libros, cinco items,
+    # incluidas las obras citadas como comparación.
+    prompt = build_system_prompt(["Libro", "Película"])
+    assert "TODAS" in prompt
+    assert "cinco items" in prompt
+    assert "comparación" in prompt
