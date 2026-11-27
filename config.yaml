@@ -21,11 +21,12 @@ llm:
   # free"). Lista actual: https://openrouter.ai/api/v1/models (ids ":free").
   # Verificados el 2026-11-27.
   models:
-    - "nvidia/nemotron-3-ultra-550b-a55b:free"
     - "nvidia/nemotron-3.5-super-vl:free"
     - "nvidia/nemotron-3.5-lightning:free"
     - "baidu/ernie-5.5-flash-preview:free"
     - "google/gemma-4-31b-it:free"
+    # Desde la VPS se cuelga ~300 s y devuelve respuesta vacía: el último.
+    - "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 llm_fallback:
   base_url: "http://localhost:11434/v1"
