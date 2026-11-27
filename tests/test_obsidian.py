@@ -263,3 +263,37 @@ def test_save_transcription_error_descarga_goes_to_pending():
         content = _read(path)
         assert "estado: error_descarga" in content
         assert "intentos: 1" in content
+
+
+# Syncthing (otro usuario) deja los ficheros 644 con la máscara ACL en r--: el bot
+# no puede abrirlos para escribir, pero sí reemplazarlos porque tiene escritura en
+# el directorio. Por eso todas las escrituras van por fichero temporal + rename.
+
+def test_append_to_markdown_replaces_read_only_file():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = os.path.join(tmpdir, "Software.md")
+        with open(path, "w") as f:
+            f.write("## 2026-11-26\n\n- antigua\n")
+        os.chmod(path, 0o444)
+
+        append_to_markdown(path, "- nueva\n", date_str="2026-11-27")
+
+        with open(path) as f:
+            content = f.read()
+        assert content.index("- nueva") < content.index("- antigua")
+        assert os.listdir(tmpdir) == ["Software.md"]
+        assert os.stat(path).st_mode & 0o777 == 0o664
+
+
+def test_update_estado_replaces_read_only_file():
+    with tempfile.TemporaryDirectory() as vault:
+        path = save_transcription(vault, url="u", text="t", dt=DT, slug="x")
+        os.chmod(path, 0o444)
+
+        update_estado(path, "error_llm", intentos=2)
+
+        with open(path) as f:
+            content = f.read()
+        assert "estado: error_llm" in content
+        assert "intentos: 2" in content
+        assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]

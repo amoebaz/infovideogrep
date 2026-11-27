@@ -12,6 +12,27 @@ _PENDING_STATES = ("pendiente", "error_llm", "error_descarga")
 _DATE_HEADER = re.compile(r"(?m)^## (\d{4}-\d{2}-\d{2})[ \t]*$")
 
 
+def _write_file(path: str, content: str) -> None:
+    """Write ``content`` to ``path`` through a temp file + rename.
+
+    In production Syncthing runs as another user and leaves the files it
+    syncs as 644 with the ACL mask at r--, so the bot cannot open them for
+    writing. Replacing the file only needs write access to the directory,
+    which the bot has. The temp file uses Syncthing's own temp-name pattern
+    so it never gets synced half-written."""
+    directory = os.path.dirname(path) or "."
+    tmp = os.path.join(directory, f".syncthing.{os.path.basename(path)}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 def _sanitize_filename(text: str) -> str:
     cleaned = _INVALID_FILENAME_CHARS.sub("", text).strip()
     return cleaned or "video"
@@ -53,8 +74,7 @@ def save_transcription(
         "# Transcripción\n\n"
         f"{text.strip()}\n"
     )
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
+    _write_file(path, content)
     return path
 
 
@@ -66,8 +86,7 @@ def update_estado(path: str, estado: str, intentos: int | None = None) -> None:
     frontmatter = re.sub(r"(?m)^estado: .*$", f"estado: {estado}", frontmatter, count=1)
     if intentos is not None:
         frontmatter = re.sub(r"(?m)^intentos: .*$", f"intentos: {intentos}", frontmatter, count=1)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(frontmatter + content[frontmatter_end:])
+    _write_file(path, frontmatter + content[frontmatter_end:])
 
 
 def mark_processed(path: str, vault_dir: str) -> str:
@@ -150,5 +169,4 @@ def append_to_markdown(path: str, entry: str, date_str: str) -> None:
     dirname = os.path.dirname(path)
     if dirname:
         os.makedirs(dirname, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
+    _write_file(path, content)
