@@ -588,3 +588,59 @@ def test_photo_post_skips_transcription_and_extracts_from_metadata():
         assert "Les fleurs de la vanité" in content
         with open(os.path.join(md["vault_inbox_dir"], "Otros.md"), encoding="utf-8") as f:
             assert "Unverkalt" in f.read()
+
+
+SCREEN_CONFIG = {"models": [{"provider": "nvidia", "model": "vl"}]}
+
+
+def test_screen_text_is_added_to_transcription_and_extraction():
+    parsed = {"type": "url", "url": "https://www.tiktok.com/@diasalternos/video/1"}
+    items = [{"category": "Software", "name": "Pendulum", "description": "Banda"}]
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="Si te flipan Prodigy"),
+            patch("src.main.extract_screen_text", return_value="PENDULUM\nTHE QEMISTS") as mock_st,
+            patch("src.main.extract_data", return_value=items) as mock_ex,
+        ):
+            _run(parsed, md, tmpdir, screen_text_config=SCREEN_CONFIG)
+
+        texto = mock_ex.call_args.args[0]
+        assert texto.startswith("Si te flipan Prodigy")
+        assert "Texto en pantalla" in texto and "THE QEMISTS" in texto
+        assert mock_st.call_args.args[0] == "/tmp/fake.mp4"
+        _, content = _only_file(os.path.join(md["vault_inbox_dir"], PROCESSED_DIR))
+        assert "THE QEMISTS" in content
+
+
+def test_video_without_speech_but_with_screen_text_is_processed():
+    parsed = {"type": "url", "url": "https://www.tiktok.com/@x/video/2"}
+    items = [{"category": "Software", "name": "Aphex Twin", "description": "Banda"}]
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value=""),
+            patch("src.main.extract_screen_text", return_value="APHEX TWIN"),
+            patch("src.main.extract_data", return_value=items),
+        ):
+            status = _run(parsed, md, tmpdir, screen_text_config=SCREEN_CONFIG)
+
+        assert status == "procesada"
+
+
+def test_without_screen_text_config_vision_is_not_called():
+    parsed = {"type": "url", "url": "https://www.tiktok.com/@x/video/3"}
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="Hablamos de Zed"),
+            patch("src.main.extract_screen_text") as mock_st,
+            patch("src.main.extract_data", return_value=[]),
+        ):
+            _run(parsed, md, tmpdir)
+        mock_st.assert_not_called()

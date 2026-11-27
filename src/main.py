@@ -12,6 +12,7 @@ from datetime import datetime
 from src.config import load_config
 from src.telegram import parse_message, get_updates, read_offset, write_offset
 from src.downloader import download_video, DurationExceeded, PhotoPost
+from src.screen_text import extract_screen_text
 from src.transcriber import transcribe
 from src.extractor import extract_data
 from src.obsidian import (
@@ -153,6 +154,7 @@ def process_message(
     whisper_compute_type: str = "int8",
     intentos: int = 0,
     received_at: datetime | None = None,
+    screen_text_config: dict | None = None,
 ) -> str:
     """Run the full pipeline for one message and return the final ``estado``
     of its note (procesada, error_llm, error_descarga, duracion_excedida,
@@ -222,6 +224,16 @@ def process_message(
         )
         logger.info(f"Transcription ({len(text)} chars): {text[:100]}...")
 
+        if screen_text_config:
+            # Lo que solo aparece escrito en pantalla (típico de los vídeos-lista).
+            screen = extract_screen_text(
+                video_path, tmp_dir, screen_text_config,
+                llm_config.get("providers", []), timeout=llm_config.get("timeout", 90),
+            )
+            if screen:
+                logger.info(f"Screen text ({len(screen)} chars): {screen[:100]}...")
+                text = (text.strip() + "\n\n## Texto en pantalla\n\n" + screen).strip()
+
         if os.path.exists(video_path):
             os.remove(video_path)
 
@@ -263,6 +275,7 @@ def _process_kwargs(config: dict) -> dict:
         "markdown_config": config["markdown"],
         "categories": config.get("categories", []),
         "max_duration_seconds": config.get("processing", {}).get("max_duration_seconds"),
+        "screen_text_config": config.get("screen_text"),
     }
 
 

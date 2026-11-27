@@ -53,6 +53,17 @@ llm:
         # Desde la VPS se cuelga ~300 s y devuelve respuesta vacía: el último.
         - "nvidia/nemotron-3-ultra-550b-a55b:free"
 
+# Texto que aparece escrito en pantalla (los vídeos-lista suelen poner los
+# nombres solo así). Se leen 24 fotogramas repartidos por el vídeo, en un único
+# mosaico, con un modelo de visión; se prueban en orden y usan la clave del
+# proveedor de llm.providers. Si todos fallan se sigue solo con el audio.
+# Quitar la sección para desactivarlo.
+screen_text:
+  max_frames: 24
+  models:
+    - {provider: nvidia,     model: "nvidia/nemotron-3.5-super-vl-120b-a12b"}
+    - {provider: openrouter, model: "nvidia/nemotron-3.5-super-vl:free"}
+
 llm_fallback:
   base_url: "http://localhost:11434/v1"
   api_key: ""

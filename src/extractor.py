@@ -59,6 +59,8 @@ def _parse_items(content: str | None) -> list[dict]:
 
 SYSTEM_PROMPT_TEMPLATE = """Eres un asistente que extrae información de transcripciones de vídeos cortos (TikTok, YouTube, Instagram Reels, etc.) para guardarla en una lista de cosas que el espectador quiere apuntarse y buscar después.
 
+La transcripción puede incluir una sección «Texto en pantalla» con lo que aparece escrito en el vídeo: lo que se nombra ahí cuenta igual que lo que se dice.
+
 Extrae TODAS las cosas con nombre propio que alguien podría querer apuntarse: libros, películas, series, música, herramientas, apps, productos, lugares, recetas, etc. Cada una es un item separado: si el vídeo menciona cinco libros, son cinco items. Incluye también las que se citan como comparación o referencia (por ejemplo, en "tiene mucho de Seven y Zodiac", Seven y Zodiac son dos items).
 
 No son items, y van en la descripción del item al que acompañan:
