@@ -11,7 +11,7 @@ from datetime import datetime
 
 from src.config import load_config
 from src.telegram import parse_message, get_updates, read_offset, write_offset
-from src.downloader import download_video, DurationExceeded
+from src.downloader import download_video, DurationExceeded, PhotoPost
 from src.transcriber import transcribe
 from src.extractor import extract_data
 from src.obsidian import (
@@ -171,10 +171,15 @@ def process_message(
     category_names = [c["name"] for c in categories]
     category_icons = {c["name"]: c["icon"] for c in categories}
 
+    photo_text = None
     try:
         video_path = download_video(
             parsed, tmp_dir, bot_token, max_duration_seconds=max_duration_seconds
         )
+    except PhotoPost as e:
+        # Post de fotos: no hay nada que transcribir; sus metadatos (canción,
+        # artista, pie) hacen de transcripción.
+        photo_text = e.text
     except DurationExceeded as e:
         save_transcription(
             vault_dir, url=url, dt=now, slug=slug, estado="duracion_excedida",
@@ -204,18 +209,21 @@ def process_message(
         )
         logger.error(f"Download failed, URL saved in Pendientes: {error_line[:200]}")
         return "error_descarga"
-    logger.info(f"Downloaded: {video_path}")
+    if photo_text is not None:
+        text = photo_text
+        logger.info(f"TikTok photo post, using its metadata: {text[:100]}...")
+    else:
+        logger.info(f"Downloaded: {video_path}")
+        text = transcribe(
+            video_path,
+            model_size=whisper_model,
+            device=whisper_device,
+            compute_type=whisper_compute_type,
+        )
+        logger.info(f"Transcription ({len(text)} chars): {text[:100]}...")
 
-    text = transcribe(
-        video_path,
-        model_size=whisper_model,
-        device=whisper_device,
-        compute_type=whisper_compute_type,
-    )
-    logger.info(f"Transcription ({len(text)} chars): {text[:100]}...")
-
-    if os.path.exists(video_path):
-        os.remove(video_path)
+        if os.path.exists(video_path):
+            os.remove(video_path)
 
     if not text.strip():
         save_transcription(

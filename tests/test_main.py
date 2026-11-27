@@ -2,7 +2,7 @@ import os
 import tempfile
 from unittest.mock import patch
 from src.main import process_message
-from src.downloader import DurationExceeded
+from src.downloader import DurationExceeded, PhotoPost
 from src.obsidian import PENDING_DIR, PROCESSED_DIR
 
 
@@ -561,3 +561,30 @@ def test_retry_failed_downloads_success_keeps_original_date():
         assert "fecha: 2026-09-10T15:40:17" in content
         with open(os.path.join(vault, "Software.md"), encoding="utf-8") as f:
             assert "## 2026-09-10" in f.read()
+
+
+def test_photo_post_skips_transcription_and_extracts_from_metadata():
+    parsed = {"type": "url", "url": "https://vm.tiktok.com/ZN8rNePav/"}
+    items = [{"category": "Música", "name": "Unverkalt", "description": "Doom metal"}]
+    texto = "Post de fotos de TikTok. Música: «Les fleurs de la vanité» de Unverkalt."
+    categories = CATEGORIES + [{"name": "Música", "icon": "🎵"}]
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        with (
+            patch("src.main.download_video", side_effect=PhotoPost(texto)),
+            patch("src.main.transcribe") as mock_tr,
+            patch("src.main.extract_data", return_value=items) as mock_ex,
+        ):
+            status = process_message(
+                parsed=parsed, bot_token="T", whisper_model="medium", llm_config=LLM_CONFIG,
+                markdown_config=md, tmp_dir=tmpdir, categories=categories,
+            )
+
+        assert status == "procesada"
+        mock_tr.assert_not_called()
+        assert mock_ex.call_args.args[0] == texto
+        _, content = _only_file(os.path.join(md["vault_inbox_dir"], PROCESSED_DIR))
+        assert "Les fleurs de la vanité" in content
+        with open(os.path.join(md["vault_inbox_dir"], "Otros.md"), encoding="utf-8") as f:
+            assert "Unverkalt" in f.read()

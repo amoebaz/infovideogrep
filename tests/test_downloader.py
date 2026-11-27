@@ -3,7 +3,8 @@ import os
 import tempfile
 import pytest
 from unittest.mock import patch, MagicMock
-from src.downloader import download_video, DurationExceeded, _download_with_ytdlp
+import json
+from src.downloader import download_video, DurationExceeded, PhotoPost, _download_with_ytdlp
 
 
 def test_download_url_calls_ytdlp():
@@ -121,3 +122,49 @@ def test_download_url_no_max_duration_skips_probe():
         ):
             download_video(parsed, tmpdir, bot_token="")
             mock_probe.assert_not_called()
+
+
+PHOTO_ERR = (
+    "WARNING: [generic] Falling back on generic information extractor\n"
+    "ERROR: Unsupported URL: https://www.tiktok.com/@unverkalt/photo/7688406159253851425?_r=1&_t=x\n"
+)
+
+
+def test_tiktok_photo_post_raises_photo_post_with_music_metadata():
+    """yt-dlp no soporta /photo/, pero la misma URL como /video/ da los metadatos
+    (la canción del post): se devuelven como texto en lugar de reintentar."""
+    meta = {
+        "channel": "Unverkalt", "uploader": "unverkalt",
+        "track": "Les fleurs de la vanité", "artists": ["Unverkalt"],
+        "album": "L'origine du monde", "description": "#doommetal #avantgarde",
+    }
+    with tempfile.TemporaryDirectory() as tmpdir:
+        results = [_run_result(1, stderr=PHOTO_ERR), _run_result(0, stdout=json.dumps(meta))]
+        with (
+            patch("src.downloader.subprocess.run", side_effect=results) as mock_run,
+            patch("src.downloader.time.sleep") as mock_sleep,
+        ):
+            with pytest.raises(PhotoPost) as exc:
+                _download_with_ytdlp("https://vm.tiktok.com/ZN8rNePav/", tmpdir)
+
+        assert mock_run.call_count == 2
+        mock_sleep.assert_not_called()
+        assert "https://www.tiktok.com/@unverkalt/video/7688406159253851425" in mock_run.call_args.args[0]
+        text = exc.value.text
+        assert "Les fleurs de la vanité" in text
+        assert "Unverkalt" in text
+        assert "L'origine du monde" in text
+        assert "#doommetal" in text
+
+
+def test_tiktok_photo_post_with_original_sound():
+    meta = {"channel": "Apewards", "uploader": "apewards", "track": "Originalton",
+            "artists": ["Apewards"], "description": "Heavy blues"}
+    with tempfile.TemporaryDirectory() as tmpdir:
+        results = [_run_result(1, stderr=PHOTO_ERR), _run_result(0, stdout=json.dumps(meta))]
+        with patch("src.downloader.subprocess.run", side_effect=results):
+            with pytest.raises(PhotoPost) as exc:
+                _download_with_ytdlp("https://vm.tiktok.com/x/", tmpdir)
+
+        assert "sonido original de Apewards" in exc.value.text
+        assert "Originalton" not in exc.value.text

@@ -65,7 +65,7 @@ No son items, y van en la descripción del item al que acompañan:
 - Las plataformas o servicios que solo hacen de medio: dónde se estrena, se publica, se descarga o se compra algo (Netflix, YouTube, GitHub, Steam, Amazon…), salvo que el vídeo trate de ellos.
 - La herramienta en la que funciona una extensión: si el tema es una skill, plugin, MCP o plantilla para Claude Code, Cursor, etc., el item es la extensión.
 - Lo que forma parte de un producto o es compatible con él: sus funciones, componentes, motores o plataformas soportadas.
-- Las personas (autores, actores, directores, creadores): van en la descripción de su obra, no como items propios, salvo que el vídeo trate de la persona.
+- Las personas (autores, actores, directores, creadores): van en la descripción de su obra, no como items propios, salvo que el vídeo trate de la persona. Excepción: en música, el grupo o artista SÍ es un item (con su canción o disco en la descripción), porque es lo que se busca para escucharlo.
 - Las cuentas, canales o comunidades de quien publica el vídeo, y los conceptos genéricos (TDD, inteligencia artificial, thriller…).
 
 Ejemplos:
