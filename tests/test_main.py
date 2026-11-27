@@ -520,3 +520,44 @@ def test_llm_providers_chain_in_order_skipping_providers_without_key():
     assert [c[2] for c in calls] == ["g1", "g1", "o1", "o1", "o2"]
     assert calls[0] == ("https://groq/v1", "g", "g1", 45)
     assert calls[-1] == ("https://or/v1", "o", "o2", 45)
+
+
+def test_retry_failed_downloads_failure_keeps_original_date():
+    """Un reintento fallido no debe hacer pasar por nuevo un vídeo de hace meses."""
+    from src.main import retry_failed_downloads
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        vault = md["vault_inbox_dir"]
+        _write_failed_note(vault, "2026-09-10 15-40 - tiktok.md", "https://www.tiktok.com/@_/video/333")
+
+        with patch("src.main.download_video", side_effect=RuntimeError("Unsupported URL")):
+            retry_failed_downloads(_config(tmpdir, md))
+
+        name, content = _only_file(os.path.join(vault, PENDING_DIR))
+        assert name == "2026-09-10 15-40 - tiktok.md"
+        assert "fecha: 2026-09-10T15:40:17" in content
+        assert "intentos: 2" in content
+
+
+def test_retry_failed_downloads_success_keeps_original_date():
+    from src.main import retry_failed_downloads
+
+    items = [{"category": "Software", "name": "Zed", "description": "Editor"}]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        md = _markdown_config(tmpdir)
+        vault = md["vault_inbox_dir"]
+        _write_failed_note(vault, "2026-09-10 15-40 - tiktok.md", "https://www.tiktok.com/@_/video/444")
+
+        with (
+            patch("src.main.download_video", return_value="/tmp/fake.mp4"),
+            patch("src.main.transcribe", return_value="Hablamos de Zed"),
+            patch("src.main.extract_data", return_value=items),
+        ):
+            retry_failed_downloads(_config(tmpdir, md))
+
+        name, content = _only_file(os.path.join(vault, PROCESSED_DIR))
+        assert name == "2026-09-10 15-40 - tiktok.md"
+        assert "fecha: 2026-09-10T15:40:17" in content
+        with open(os.path.join(vault, "Software.md"), encoding="utf-8") as f:
+            assert "## 2026-09-10" in f.read()

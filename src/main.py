@@ -152,12 +152,14 @@ def process_message(
     whisper_device: str = "cpu",
     whisper_compute_type: str = "int8",
     intentos: int = 0,
+    received_at: datetime | None = None,
 ) -> str:
     """Run the full pipeline for one message and return the final ``estado``
     of its note (procesada, error_llm, error_descarga, duracion_excedida,
     transcripcion_vacia). ``intentos`` is the number of previous failed
-    download attempts (used by --retry-failed)."""
-    now = datetime.now()
+    download attempts (used by --retry-failed). ``received_at`` keeps the date
+    the video was first received when it is reprocessed."""
+    now = received_at or datetime.now()
     today = now.date().isoformat()
     url = parsed.get("url", "video reenviado sin enlace")
     slug = _source_slug(parsed)
@@ -316,7 +318,7 @@ def process_urls(config: dict, urls_file: str) -> int:
     return processed
 
 
-_FRONTMATTER_FIELD = re.compile(r"(?m)^(url|estado|intentos): (.*)$")
+_FRONTMATTER_FIELD = re.compile(r"(?m)^(fecha|url|estado|intentos): (.*)$")
 
 
 def _read_frontmatter(path: str) -> dict:
@@ -324,6 +326,14 @@ def _read_frontmatter(path: str) -> dict:
         head = f.read(4096)
     end = head.find("\n---", 3)
     return dict(_FRONTMATTER_FIELD.findall(head[: end if end != -1 else len(head)]))
+
+
+def _parse_fecha(frontmatter: dict) -> datetime | None:
+    """Fecha original de una nota (``fecha: 2026-09-10T15:40:17``), o None."""
+    try:
+        return datetime.fromisoformat(frontmatter.get("fecha", ""))
+    except ValueError:
+        return None
 
 
 def retry_failed_downloads(config: dict) -> int:
@@ -337,7 +347,7 @@ def retry_failed_downloads(config: dict) -> int:
     for path in sorted(glob.glob(os.path.join(pending_dir, "*.md"))):
         fm = _read_frontmatter(path)
         if fm.get("estado") == "error_descarga" and fm.get("url", "").startswith("http"):
-            notes.append((path, fm["url"], int(fm.get("intentos") or 0)))
+            notes.append((path, fm["url"], int(fm.get("intentos") or 0), _parse_fecha(fm)))
 
     if not notes:
         logger.info("No failed downloads to retry")
@@ -346,19 +356,19 @@ def retry_failed_downloads(config: dict) -> int:
     logger.info(f"Retrying {len(notes)} failed downloads")
     recovered = 0
     with tempfile.TemporaryDirectory() as tmp_dir:
-        for path, url, intentos in notes:
+        for path, url, intentos, received_at in notes:
             # La nota vieja se sustituye por la que genere este intento (nueva
             # transcripción o nueva nota de fallo con intentos+1).
             os.remove(path)
             try:
                 status = process_message(
                     parsed={"type": "url", "url": url}, tmp_dir=tmp_dir,
-                    intentos=intentos, **kwargs,
+                    intentos=intentos, received_at=received_at, **kwargs,
                 )
             except Exception as e:
                 logger.error(f"Failed to reprocess {url}: {e}")
                 save_transcription(
-                    config["markdown"]["vault_inbox_dir"], url=url, dt=datetime.now(),
+                    config["markdown"]["vault_inbox_dir"], url=url, dt=received_at or datetime.now(),
                     slug=_source_slug({"url": url}), estado="error_descarga",
                     intentos=intentos + 1,
                     text=f"Reproceso fallido: {str(e)[:500]}\n\n[enlace al video]({url})",
