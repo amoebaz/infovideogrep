@@ -19,13 +19,13 @@ llm:
   # upstream, así que probamos varios en orden hasta que uno responda.
   # OJO: las variantes :free desaparecen sin aviso (404 "unavailable for
   # free"). Lista actual: https://openrouter.ai/api/v1/models (ids ":free").
-  # Verificados el 2026-10-30.
+  # Verificados el 2026-11-27.
   models:
     - "nvidia/nemotron-3-ultra-550b-a55b:free"
     - "nvidia/nemotron-3.5-super-vl:free"
-    - "dots-studio/dots-3-note-preview:free"
     - "nvidia/nemotron-3.5-lightning:free"
-    - "poolside/laguna-s-2.1:free"
+    - "baidu/ernie-5.5-flash-preview:free"
+    - "google/gemma-4-31b-it:free"
 
 llm_fallback:
   base_url: "http://localhost:11434/v1"
