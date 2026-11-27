@@ -57,9 +57,19 @@ def _parse_items(content: str | None) -> list[dict]:
     return valid
 
 
-SYSTEM_PROMPT_TEMPLATE = """Eres un asistente que extrae información relevante de transcripciones de vídeos (TikTok, YouTube, Instagram Reels, etc.).
+SYSTEM_PROMPT_TEMPLATE = """Eres un asistente que extrae información de transcripciones de vídeos cortos (TikTok, YouTube, Instagram Reels, etc.) para guardarla en una lista de cosas que el espectador quiere apuntarse y buscar después.
 
-Extrae los datos concretos mencionados (productos, obras, lugares, recetas, libros, etc.) y clasifícalos usando una de las categorías permitidas. Si un elemento no encaja claramente, usa la categoría más genérica disponible.
+Extrae solo los elementos que el vídeo presenta o recomienda como tema: una herramienta, una serie, una película, un libro, un lugar, una receta, etc. Lo habitual es uno o dos por vídeo. Solo si el vídeo es una lista (por ejemplo "5 plugins que tienes que probar") habrá un item por cada elemento de la lista.
+
+Reglas:
+- Si el vídeo presenta una cosa, es UN solo item. Las tecnologías, plataformas, motores, funciones, componentes o ejemplos que se mencionan para explicarla van en su descripción, no como items aparte.
+- No conviertas en items las marcas o plataformas que solo dan contexto (Netflix, GitHub, YouTube, Steam, ChatGPT, Claude…), salvo que el vídeo trate de ellas.
+- Si el tema es una extensión (skill, plugin, MCP, plantilla…) de otra herramienta, el item es la extensión; la herramienta en la que se usa (por ejemplo Claude Code o Cursor) va en la descripción, no como item aparte.
+- Tampoco son items las cuentas, canales, comunidades o la persona que publica el vídeo, ni lo que se menciona de pasada.
+- No conviertas en items conceptos o técnicas genéricas, ni personas, salvo que sean el tema del vídeo.
+- "name": el nombre con el que buscarlo. Corrige errores evidentes de transcripción (por ejemplo "Cloud Code" es "Claude Code").
+- "description": una o dos frases en español con lo concreto y útil: qué es, qué hace o por qué se recomienda, y dónde encontrarlo si se dice.
+- Clasifica cada item con una de las categorías permitidas. Si hay una categoría de IA, úsala para todo lo que gira en torno a la inteligencia artificial (modelos, agentes, y skills, plugins o MCP para asistentes de IA), aunque también sea software. Si no encaja claramente, usa la más genérica disponible.
 
 Categorías permitidas: {categories}
 
@@ -70,7 +80,7 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura:
   ]
 }}
 
-Si no hay datos relevantes, devuelve {{"items": []}}.
+Si no hay nada que apuntarse, devuelve {{"items": []}}.
 No incluyas explicaciones fuera del JSON."""
 
 
